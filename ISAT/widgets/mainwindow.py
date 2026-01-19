@@ -28,6 +28,7 @@ from ISAT.widgets.about_dialog import AboutDialog
 from ISAT.widgets.annos_dock_widget import AnnosDockWidget
 from ISAT.widgets.annos_validator_dialog import AnnosValidatorDialog
 from ISAT.widgets.auto_segment_dialog import AutoSegmentDialog
+from ISAT.widgets.yolo_auto_segment_dialog import YOLOAutoSegmentDialog
 from ISAT.widgets.canvas import AnnotationScene, AnnotationView
 from ISAT.widgets.category_dock_widget import CategoriesDockWidget
 from ISAT.widgets.category_edit_dialog import CategoryEditDialog
@@ -971,6 +972,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.Converter_dialog = ConverterDialog(self, mainwindow=self)
         self.video2frames_dialog = Video2FramesDialog(self, self)
         self.auto_segment_dialog = AutoSegmentDialog(self, self)
+        self.yolo_auto_segment_dialog = YOLOAutoSegmentDialog(self, self)
         self.annos_validator_dialog = AnnosValidatorDialog(self, self)
         self.process_exif_dialog = ProcessExifDialog(self, self)
 
@@ -1093,6 +1095,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.Converter_dialog.retranslateUi(self.Converter_dialog)
         self.video2frames_dialog.retranslateUi(self.video2frames_dialog)
         self.auto_segment_dialog.retranslateUi(self.auto_segment_dialog)
+        self.yolo_auto_segment_dialog.retranslateUi(self.yolo_auto_segment_dialog)
         self.annos_validator_dialog.retranslateUi(self.annos_validator_dialog)
         self.process_exif_dialog.retranslateUi(self.process_exif_dialog)
         self.setting_dialog.retranslateUi(self.setting_dialog)
@@ -1881,6 +1884,15 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                 self, "Warning", "Select a sam model before auto segment."
             )
 
+    def yolo_auto_segment(self):
+        """Open YOLO auto segment interface. Use YOLO detection + SAM segmentation."""
+        if self.use_segment_anything:
+            self.yolo_auto_segment_dialog.show()
+        else:
+            QtWidgets.QMessageBox.warning(
+                self, "Warning", "Select a SAM model before YOLO auto segment."
+            )
+
     def annos_validator(self):
         self.annos_validator_dialog.show()
 
@@ -2141,6 +2153,14 @@ Categories=Development;System;
         self.actionConverter.triggered.connect(self.converter)
         self.actionVideo_to_frames.triggered.connect(self.video2frames)
         self.actionAuto_segment_with_bounding_box.triggered.connect(self.auto_segment)
+
+        # Add YOLO Auto Segment menu item
+        self.actionYOLO_auto_segment = QtWidgets.QAction(self)
+        self.actionYOLO_auto_segment.setText("YOLO Detection + SAM Segment")
+        self.actionYOLO_auto_segment.setToolTip("Use YOLO model to detect objects, then use SAM to segment")
+        self.menuTools.addAction(self.actionYOLO_auto_segment)
+        self.actionYOLO_auto_segment.triggered.connect(self.yolo_auto_segment)
+
         self.actionAnno_validator.triggered.connect(self.annos_validator)
         self.actionProcess_EXIF_tag.triggered.connect(self.process_exif)
 

@@ -21,6 +21,8 @@ label:
   name: fence
 - color: '#204a87'
   name: hat
+- color: '#00ff00'
+  name: glue
 shortcut:
   actionAbout:
     default_key: ''
@@ -156,11 +158,11 @@ software:
   contour_mode: external
   create_mode_invisible_polygon: true
   current_converter: coco
-  language: en
-  mask_alpha: 0.6
+  language: zh
+  mask_alpha: 0.3
   real_time_area: false
   show_edge: true
   show_prompt: true
   use_bfloat16: false
-  use_polydp: true
+  use_polydp: false
   vertex_size: 1

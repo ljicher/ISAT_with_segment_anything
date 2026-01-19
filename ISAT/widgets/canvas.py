@@ -331,6 +331,133 @@ class AnnotationScene(QtWidgets.QGraphicsScene):
         self.draw_mode = DRAWMode.POLYGON
         self.start_draw()
 
+    def smooth_contour_uniform(self, contour, target_points=60, smoothing_factor=0.1):
+        def remove_duplicate_points(points, min_distance=2.0):
+            """移除重复和过近的点"""
+            if len(points) < 3:
+                return points
+
+            filtered_points = [points[0]]
+            for i in range(1, len(points)):
+                current_point = points[i]
+                last_point = filtered_points[-1]
+
+                # 计算距离
+                distance = np.linalg.norm(current_point - last_point)
+                if distance >= min_distance:
+                    filtered_points.append(current_point)
+
+            # 检查首尾点距离
+            if len(filtered_points) > 2:
+                first_last_distance = np.linalg.norm(filtered_points[0] - filtered_points[-1])
+                if first_last_distance < min_distance:
+                    filtered_points.pop()  # 移除最后一个点
+
+            return np.array(filtered_points)
+
+        def detect_self_intersections(points):
+            """检测并移除自交点"""
+            if len(points) < 4:
+                return points
+
+            def ccw(A, B, C):
+                return (C[1] - A[1]) * (B[0] - A[0]) > (B[1] - A[1]) * (C[0] - A[0])
+
+            def intersect(A, B, C, D):
+                return ccw(A, C, D) != ccw(B, C, D) and ccw(A, B, C) != ccw(A, B, D)
+
+            clean_points = []
+            i = 0
+            while i < len(points):
+                current_point = points[i]
+                clean_points.append(current_point)
+
+                # 检查当前线段是否与之前的线段相交
+                if len(clean_points) >= 4:
+                    p1, p2 = clean_points[-2], clean_points[-1]
+
+                    # 检查与前面所有线段的交点（除了相邻线段）
+                    for j in range(len(clean_points) - 4):
+                        p3, p4 = clean_points[j], clean_points[j + 1]
+                        if intersect(p1, p2, p3, p4):
+                            # 发现自交，截断到交点前
+                            clean_points = clean_points[:j + 2]
+                            break
+                i += 1
+
+            return np.array(clean_points)
+        """生成均匀分布的平滑轮廓点"""
+        contour_2d = contour.reshape(-1, 2).astype(np.float32)
+
+        # 1. 移除重复点
+        contour_2d = remove_duplicate_points(contour_2d, min_distance=1.0)
+
+        if len(contour_2d) < 3:
+            return np.array([])
+
+        # 2. 计算累积弧长参数化
+        distances = [0]
+        for i in range(1, len(contour_2d)):
+            dist = np.linalg.norm(contour_2d[i] - contour_2d[i - 1])
+            distances.append(distances[-1] + dist)
+
+        # 闭合轮廓
+        total_length = distances[-1] + np.linalg.norm(contour_2d[0] - contour_2d[-1])
+
+        if total_length == 0:
+            return np.array([])
+
+        # 3. 均匀重采样
+        target_distances = np.linspace(0, total_length, target_points, endpoint=False)
+        resampled_points = []
+
+        for target_dist in target_distances:
+            if target_dist >= distances[-1]:
+                # 处理闭合部分
+                remaining_dist = target_dist - distances[-1]
+                last_to_first_length = np.linalg.norm(contour_2d[0] - contour_2d[-1])
+                if last_to_first_length > 0:
+                    t = remaining_dist / last_to_first_length
+                    point = contour_2d[-1] + t * (contour_2d[0] - contour_2d[-1])
+                else:
+                    point = contour_2d[-1]
+            else:
+                # 在轮廓上插值
+                idx = np.searchsorted(distances, target_dist)
+                if idx == 0:
+                    point = contour_2d[0]
+                elif idx >= len(distances):
+                    point = contour_2d[-1]
+                else:
+                    # 线性插值
+                    t = (target_dist - distances[idx - 1]) / (distances[idx] - distances[idx - 1])
+                    point = contour_2d[idx - 1] + t * (contour_2d[idx] - contour_2d[idx - 1])
+
+            resampled_points.append(point)
+
+        resampled_points = np.array(resampled_points)
+
+        # 4. 应用轻微平滑（可选）
+        if smoothing_factor > 0 and len(resampled_points) > 4:
+            smoothed_points = []
+            for i in range(len(resampled_points)):
+                prev_idx = (i - 1) % len(resampled_points)
+                next_idx = (i + 1) % len(resampled_points)
+
+                # 加权平均
+                smooth_point = (
+                        (1 - smoothing_factor) * resampled_points[i] +
+                        smoothing_factor * 0.5 * (resampled_points[prev_idx] + resampled_points[next_idx])
+                )
+                smoothed_points.append(smooth_point)
+            resampled_points = np.array(smoothed_points)
+
+        # 5. 最终检查和清理
+        resampled_points = remove_duplicate_points(resampled_points, min_distance=1.5)
+        resampled_points = detect_self_intersections(resampled_points)
+
+        return resampled_points
+
     def start_draw(self):
         """Try change to create mode and add a empty polygon for annotation ops."""
         # 只有view模式时，才能切换create模式
@@ -350,6 +477,20 @@ class AnnotationScene(QtWidgets.QGraphicsScene):
             self.addItem(self.current_graph)
 
     def finish_draw(self):
+        def smooth_mask(mask, ksize=5):
+            """平滑掩码"""
+            mask = (mask > 0.5).astype(np.uint8)
+            kernel = np.ones((5, 5), np.uint8)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+            return mask
+
+        def extract_xy(point):
+            point = np.array(point, dtype=float).flatten()  # 展平成一维数组
+            if point.size < 2:
+                raise ValueError(f"point 不是有效的 (x, y)，得到: {point}")
+            return point[0], point[1]
+
         """Finish annotation. Convert masks to polygons when using sam, if the number of vertices less than 3, delete polygon."""
         if self.current_graph is None:
             return
@@ -371,6 +512,8 @@ class AnnotationScene(QtWidgets.QGraphicsScene):
                 h, w = masks.shape[-2:]
                 masks = masks.reshape(h, w)
 
+                masks = smooth_mask(masks)
+
                 if self.contour_mode == CONTOURMode.SAVE_ALL:
                     # 当保留所有轮廓时，检测所有轮廓，并建立二层等级关系
                     contours, hierarchy = cv2.findContours(
@@ -378,8 +521,11 @@ class AnnotationScene(QtWidgets.QGraphicsScene):
                     )
                 else:
                     # 当只保留外轮廓或单个mask时，只检测外轮廓
+                    # contours, hierarchy = cv2.findContours(
+                    #     masks, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_TC89_KCOS
+                    # )
                     contours, hierarchy = cv2.findContours(
-                        masks, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_TC89_KCOS
+                        masks, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE
                     )
 
                 if self.contour_mode == CONTOURMode.SAVE_MAX_ONLY:
@@ -391,18 +537,21 @@ class AnnotationScene(QtWidgets.QGraphicsScene):
                 for index, contour in enumerate(contours):
                     # polydp
                     if self.mainwindow.cfg["software"]["use_polydp"]:
-                        epsilon_factor = 0.001
+                        epsilon_factor = 0.0004
                         epsilon = epsilon_factor * cv2.arcLength(contour, True)
                         contour = cv2.approxPolyDP(contour, epsilon, True)
 
                     if self.current_graph is None:
                         self.current_graph = Polygon()
                         self.addItem(self.current_graph)
+                    # 生成高质量的均匀分布点
+                    contour = self.smooth_contour_uniform(contour, target_points=120)
 
                     if len(contour) < 3:
                         continue
                     for point in contour:
-                        x, y = point[0]
+                        # x, y = point[0]
+                        x, y = extract_xy(point)
                         x = max(0.1, x)
                         y = max(0.1, y)
                         self.current_graph.addPoint(QtCore.QPointF(x, y))
